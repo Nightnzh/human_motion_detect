@@ -1,3 +1,5 @@
+import type { FaceRenderOptions } from './face';
+
 export type Handedness = 'Left' | 'Right' | 'Unknown';
 
 export type GestureId =
@@ -86,4 +88,8 @@ export interface DetectionSettings {
   minStableFrames: number;
   mirror: boolean;
   renderOptions: RenderOptions;
+  enableHandDetection: boolean;
+  enableFaceDetection: boolean;
+  maxFaces: 1 | 2;
+  faceRenderOptions: FaceRenderOptions;
 }

@@ -5,6 +5,7 @@ import type { DetectedHand, FingerStates, Handedness } from '../types/gesture';
 
 export interface HandStatusPanelProps {
   hands: DetectedHand[];
+  enabled?: boolean;
 }
 
 const FINGER_LABELS: Array<{ key: keyof FingerStates; label: string }> = [
@@ -21,7 +22,10 @@ function formatHandednessZh(handedness: Handedness): string {
   return '手部';
 }
 
-export const HandStatusPanel: React.FC<HandStatusPanelProps> = ({ hands }) => {
+export const HandStatusPanel: React.FC<HandStatusPanelProps> = ({
+  hands,
+  enabled = true,
+}) => {
   return (
     <section className="panel" aria-label="手部即時狀態">
       <div className="panel-header">
@@ -31,11 +35,17 @@ export const HandStatusPanel: React.FC<HandStatusPanelProps> = ({ hands }) => {
           </span>
           手部即時狀態
         </h2>
-        <span className="panel-badge">{hands.length} 隻手</span>
+        <span className="panel-badge">
+          {enabled ? `${hands.length} 隻手` : '已停用'}
+        </span>
       </div>
 
       <div className="panel-body">
-        {hands.length === 0 ? (
+        {!enabled ? (
+          <div className="empty-state">
+            已關閉手勢偵測（可於控制列開啟「手勢偵測」）。
+          </div>
+        ) : hands.length === 0 ? (
           <div className="empty-state">
             尚未偵測到手部，請將手掌置於鏡頭畫面內，或切換至互動模擬模式。
           </div>

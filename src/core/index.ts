@@ -31,3 +31,15 @@ export {
   type SmoothedGestureResult,
 } from './smoother';
 export { getPresetLandmarks } from './presets';
+export {
+  EXPRESSION_CATALOG,
+  SUPPORTED_EXPRESSION_IDS,
+  SUPPORTED_EXPRESSIONS,
+} from './expressionCatalog';
+export { classifyExpression, extractFacialMetrics } from './expressionClassifier';
+export {
+  ExpressionSmoother,
+  type ExpressionSmootherOptions,
+  type SmoothedExpressionResult,
+} from './expressionSmoother';
+export { getPresetFace } from './facePresets';

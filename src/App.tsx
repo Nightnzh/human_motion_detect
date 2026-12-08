@@ -1,15 +1,30 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  EXPRESSION_CATALOG,
+  ExpressionSmoother,
   GESTURE_CATALOG,
   GestureSmoother,
+  classifyExpression,
   classifyHand,
+  getPresetFace,
   getPresetLandmarks,
 } from './core';
-import { CameraController, HandTracker, renderHandsOverlay } from './vision';
+import {
+  CameraController,
+  FaceTracker,
+  HandTracker,
+  renderFacesOverlay,
+  renderHandsOverlay,
+} from './vision';
+import type {
+  DetectedFace,
+  ExpressionId,
+  FaceBlendshapeMap,
+  FaceRenderOptions,
+} from './types/face';
 import type {
   DetectedHand,
   DetectionSettings,
-  GestureHistoryEntry,
   GestureId,
   Handedness,
   InputMode,
@@ -24,11 +39,15 @@ import {
 } from './components/StageViewport';
 import { ControlBar } from './components/ControlBar';
 import { HandStatusPanel } from './components/HandStatusPanel';
-import { GestureHistory } from './components/GestureHistory';
+import { FaceStatusPanel } from './components/FaceStatusPanel';
+import {
+  GestureHistory,
+  type UnifiedHistoryEntry,
+} from './components/GestureHistory';
 import { GestureGuide } from './components/GestureGuide';
 
 const MAX_HISTORY_ENTRIES = 50;
-const UI_HANDS_THROTTLE_MS = 100;
+const UI_UPDATE_THROTTLE_MS = 100;
 const TELEMETRY_THROTTLE_MS = 250;
 
 const INITIAL_SETTINGS: DetectionSettings = {
@@ -45,35 +64,70 @@ const INITIAL_SETTINGS: DetectionSettings = {
     showBoundingBox: true,
     showLabel: true,
   },
+  enableHandDetection: true,
+  enableFaceDetection: true,
+  maxFaces: 1,
+  faceRenderOptions: {
+    mirror: true,
+    showFaceMesh: true,
+    showFaceBoundingBox: true,
+    showFaceLabel: true,
+  },
 };
 
-function offsetLandmarksX(
+function offsetLandmarks(
   landmarks: NormalizedLandmark[],
-  deltaX: number
+  deltaX: number,
+  deltaY = 0
 ): NormalizedLandmark[] {
   return landmarks.map((lm) => ({
     ...lm,
     x: Math.min(0.97, Math.max(0.03, lm.x + deltaX)),
+    y: Math.min(0.97, Math.max(0.03, lm.y + deltaY)),
   }));
 }
 
-function getHandsSignature(hands: DetectedHand[]): string {
-  if (hands.length === 0) return 'empty';
-  return hands
-    .map(
-      (h) =>
-        `${h.handIndex}:${h.handedness}:${h.stableGesture}:${h.prediction.gesture}`
-    )
-    .join('|');
+function formatHandednessZh(handedness: Handedness): string {
+  if (handedness === 'Left') return '左手';
+  if (handedness === 'Right') return '右手';
+  return '手部';
+}
+
+function getDetectionSignature(
+  hands: DetectedHand[],
+  faces: DetectedFace[]
+): string {
+  const handSig =
+    hands.length === 0
+      ? 'h0'
+      : hands
+          .map(
+            (h) =>
+              `${h.handIndex}:${h.handedness}:${h.stableGesture}:${h.prediction.gesture}`
+          )
+          .join('|');
+  const faceSig =
+    faces.length === 0
+      ? 'f0'
+      : faces
+          .map(
+            (f) =>
+              `${f.faceIndex}:${f.stableExpression}:${f.prediction.expression}`
+          )
+          .join('|');
+  return `${handSig}__${faceSig}`;
 }
 
 export const App: React.FC = () => {
   const [mode, setMode] = useState<InputMode>('webcam');
   const [settings, setSettings] = useState<DetectionSettings>(INITIAL_SETTINGS);
 
-  const [trackerStatus, setTrackerStatus] = useState<TrackerStatus>('idle');
+  const [handTrackerStatus, setHandTrackerStatus] =
+    useState<TrackerStatus>('idle');
+  const [faceTrackerStatus, setFaceTrackerStatus] =
+    useState<TrackerStatus>('idle');
   const [statusDetail, setStatusDetail] = useState<string>(
-    'MediaPipe 21 關鍵點追蹤與幾何時序平滑手勢辨識引擎'
+    'MediaPipe 手部 21 關鍵點與臉部表情網格即時混成辨識引擎'
   );
   const [trackerError, setTrackerError] = useState<string | null>(null);
 
@@ -93,9 +147,11 @@ export const App: React.FC = () => {
   const [demoHandedness, setDemoHandedness] =
     useState<Exclude<Handedness, 'Unknown'>>('Right');
   const [demoDualHand, setDemoDualHand] = useState(false);
+  const [demoExpression, setDemoExpression] = useState<ExpressionId>('happy');
 
   const [detectedHands, setDetectedHands] = useState<DetectedHand[]>([]);
-  const [history, setHistory] = useState<GestureHistoryEntry[]>([]);
+  const [detectedFaces, setDetectedFaces] = useState<DetectedFace[]>([]);
+  const [history, setHistory] = useState<UnifiedHistoryEntry[]>([]);
   const [fps, setFps] = useState(0);
   const [latencyMs, setLatencyMs] = useState(0);
 
@@ -106,9 +162,16 @@ export const App: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handTrackerRef = useRef<HandTracker | null>(null);
+  const faceTrackerRef = useRef<FaceTracker | null>(null);
   const cameraControllerRef = useRef<CameraController | null>(null);
-  const smootherRef = useRef<GestureSmoother>(
+  const gestureSmootherRef = useRef<GestureSmoother>(
     new GestureSmoother({
+      windowSize: INITIAL_SETTINGS.smoothingWindow,
+      minStableFrames: INITIAL_SETTINGS.minStableFrames,
+    })
+  );
+  const expressionSmootherRef = useRef<ExpressionSmoother>(
+    new ExpressionSmoother({
       windowSize: INITIAL_SETTINGS.smoothingWindow,
       minStableFrames: INITIAL_SETTINGS.minStableFrames,
     })
@@ -117,6 +180,7 @@ export const App: React.FC = () => {
   const rafIdRef = useRef<number | null>(null);
   const uploadedUrlRef = useRef<string | null>(null);
   const lastImageHandsRef = useRef<DetectedHand[]>([]);
+  const lastImageFacesRef = useRef<DetectedFace[]>([]);
 
   const modeRef = useRef<InputMode>(mode);
   const settingsRef = useRef<DetectionSettings>(settings);
@@ -124,6 +188,7 @@ export const App: React.FC = () => {
     gesture: demoGesture,
     handedness: demoHandedness,
     dualHand: demoDualHand,
+    expression: demoExpression,
   });
 
   modeRef.current = mode;
@@ -132,14 +197,39 @@ export const App: React.FC = () => {
     gesture: demoGesture,
     handedness: demoHandedness,
     dualHand: demoDualHand,
+    expression: demoExpression,
   };
 
-  // Lazy-get singletons
+  // Combined tracker status
+  const combinedTrackerStatus = useMemo<TrackerStatus>(() => {
+    const activeStatuses: TrackerStatus[] = [];
+    if (settings.enableHandDetection) activeStatuses.push(handTrackerStatus);
+    if (settings.enableFaceDetection) activeStatuses.push(faceTrackerStatus);
+
+    if (activeStatuses.length === 0) return 'idle';
+    if (activeStatuses.some((s) => s === 'loading')) return 'loading';
+    if (activeStatuses.some((s) => s === 'ready')) return 'ready';
+    if (activeStatuses.some((s) => s === 'error')) return 'error';
+    return 'idle';
+  }, [
+    handTrackerStatus,
+    faceTrackerStatus,
+    settings.enableHandDetection,
+    settings.enableFaceDetection,
+  ]);
+
   const getHandTracker = useCallback((): HandTracker => {
     if (!handTrackerRef.current) {
       handTrackerRef.current = new HandTracker();
     }
     return handTrackerRef.current;
+  }, []);
+
+  const getFaceTracker = useCallback((): FaceTracker => {
+    if (!faceTrackerRef.current) {
+      faceTrackerRef.current = new FaceTracker();
+    }
+    return faceTrackerRef.current;
   }, []);
 
   const getCameraController = useCallback((): CameraController => {
@@ -159,8 +249,12 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const drawHandsToCanvas = useCallback(
-    (hands: DetectedHand[], mirrorOverride?: boolean) => {
+  const drawOverlaysToCanvas = useCallback(
+    (
+      hands: DetectedHand[],
+      faces: DetectedFace[],
+      mirrorOverride?: boolean
+    ) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
@@ -182,13 +276,33 @@ export const App: React.FC = () => {
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      renderHandsOverlay(ctx, rect.width, rect.height, hands, {
-        ...settingsRef.current.renderOptions,
-        mirror:
-          mirrorOverride !== undefined
-            ? mirrorOverride
-            : settingsRef.current.renderOptions.mirror,
-      });
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      const effectiveMirror =
+        mirrorOverride !== undefined
+          ? mirrorOverride
+          : settingsRef.current.mirror;
+
+      if (settingsRef.current.enableHandDetection && hands.length > 0) {
+        renderHandsOverlay(
+          ctx,
+          rect.width,
+          rect.height,
+          hands,
+          {
+            ...settingsRef.current.renderOptions,
+            mirror: effectiveMirror,
+          },
+          true
+        );
+      }
+
+      if (settingsRef.current.enableFaceDetection && faces.length > 0) {
+        renderFacesOverlay(ctx, rect.width, rect.height, faces, {
+          ...settingsRef.current.faceRenderOptions,
+          mirror: effectiveMirror,
+        });
+      }
     },
     []
   );
@@ -200,7 +314,7 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const pushHistoryEntries = useCallback((entries: GestureHistoryEntry[]) => {
+  const pushHistoryEntries = useCallback((entries: UnifiedHistoryEntry[]) => {
     if (entries.length === 0) return;
     setHistory((prev) => [...entries, ...prev].slice(0, MAX_HISTORY_ENTRIES));
   }, []);
@@ -213,24 +327,24 @@ export const App: React.FC = () => {
         handedness: Handedness;
         handednessScore: number;
       }>,
-      useSmoother: boolean
+      useSmoother: boolean,
+      newHistory: UnifiedHistoryEntry[],
+      now: number
     ): DetectedHand[] => {
       const limited = rawHands.slice(0, settingsRef.current.maxHands);
-      const newHistory: GestureHistoryEntry[] = [];
-      const now = Date.now();
 
-      const hands = limited.map((raw, idx) => {
+      return limited.map((raw, idx) => {
         const rawPrediction = classifyHand(raw.landmarks, raw.handedness);
 
         if (!useSmoother) {
           if (rawPrediction.gesture !== 'unknown') {
             newHistory.push({
-              id: `${now}-${idx}-${rawPrediction.gesture}-${Math.random()
+              id: `hand-${now}-${idx}-${rawPrediction.gesture}-${Math.random()
                 .toString(36)
                 .slice(2, 7)}`,
+              kind: 'hand',
               timestamp: now,
-              handedness: raw.handedness,
-              gesture: rawPrediction.gesture,
+              subjectLabel: formatHandednessZh(raw.handedness),
               labelZh: rawPrediction.metadata.labelZh,
               emoji: rawPrediction.metadata.emoji,
               confidence: rawPrediction.confidence,
@@ -251,17 +365,20 @@ export const App: React.FC = () => {
         }
 
         const handKey = `${raw.handedness}-${idx}`;
-        const smoothed = smootherRef.current.update(handKey, rawPrediction);
+        const smoothed = gestureSmootherRef.current.update(
+          handKey,
+          rawPrediction
+        );
 
         if (smoothed.changed && smoothed.stableGesture !== 'unknown') {
           const meta = GESTURE_CATALOG[smoothed.stableGesture];
           newHistory.push({
-            id: `${now}-${idx}-${smoothed.stableGesture}-${Math.random()
+            id: `hand-${now}-${idx}-${smoothed.stableGesture}-${Math.random()
               .toString(36)
               .slice(2, 7)}`,
+            kind: 'hand',
             timestamp: now,
-            handedness: raw.handedness,
-            gesture: smoothed.stableGesture,
+            subjectLabel: formatHandednessZh(raw.handedness),
             labelZh: meta.labelZh,
             emoji: meta.emoji,
             confidence: smoothed.stableConfidence,
@@ -290,43 +407,168 @@ export const App: React.FC = () => {
           stableConfidence: smoothed.stableConfidence,
         };
       });
-
-      if (newHistory.length > 0) {
-        pushHistoryEntries(newHistory);
-      }
-
-      return hands;
     },
-    [pushHistoryEntries]
+    []
   );
 
-  const ensureTrackerReady = useCallback(async (): Promise<HandTracker | null> => {
-    const tracker = getHandTracker();
-    if (tracker.getStatus() === 'ready') {
-      setTrackerStatus('ready');
-      setTrackerError(null);
-      return tracker;
+  const buildDetectedFaces = useCallback(
+    (
+      rawFaces: Array<{
+        landmarks: NormalizedLandmark[];
+        blendshapes: FaceBlendshapeMap;
+      }>,
+      useSmoother: boolean,
+      newHistory: UnifiedHistoryEntry[],
+      now: number
+    ): DetectedFace[] => {
+      const limited = rawFaces.slice(0, settingsRef.current.maxFaces);
+
+      return limited.map((raw, idx) => {
+        const rawPrediction = classifyExpression(raw.blendshapes, raw.landmarks);
+
+        if (!useSmoother) {
+          newHistory.push({
+            id: `face-${now}-${idx}-${rawPrediction.expression}-${Math.random()
+              .toString(36)
+              .slice(2, 7)}`,
+            kind: 'face',
+            timestamp: now,
+            subjectLabel: limited.length > 1 ? `人臉 #${idx + 1}` : '臉部表情',
+            labelZh: rawPrediction.metadata.labelZh,
+            emoji: rawPrediction.metadata.emoji,
+            confidence: rawPrediction.confidence,
+          });
+          return {
+            faceIndex: idx,
+            landmarks: raw.landmarks,
+            blendshapes: raw.blendshapes,
+            prediction: rawPrediction,
+            stableExpression: rawPrediction.expression,
+            stableConfidence: rawPrediction.confidence,
+          };
+        }
+
+        const faceKey = `face-${idx}`;
+        const smoothed = expressionSmootherRef.current.update(
+          faceKey,
+          rawPrediction
+        );
+
+        if (smoothed.changed) {
+          const meta = EXPRESSION_CATALOG[smoothed.stableExpression];
+          newHistory.push({
+            id: `face-${now}-${idx}-${smoothed.stableExpression}-${Math.random()
+              .toString(36)
+              .slice(2, 7)}`,
+            kind: 'face',
+            timestamp: now,
+            subjectLabel: limited.length > 1 ? `人臉 #${idx + 1}` : '臉部表情',
+            labelZh: meta.labelZh,
+            emoji: meta.emoji,
+            confidence: smoothed.stableConfidence,
+          });
+        }
+
+        const stableMeta = EXPRESSION_CATALOG[smoothed.stableExpression];
+        return {
+          faceIndex: idx,
+          landmarks: raw.landmarks,
+          blendshapes: raw.blendshapes,
+          prediction: {
+            ...rawPrediction,
+            expression: smoothed.stableExpression,
+            metadata: stableMeta,
+          },
+          stableExpression: smoothed.stableExpression,
+          stableConfidence: smoothed.stableConfidence,
+        };
+      });
+    },
+    []
+  );
+
+  const ensureTrackersReady = useCallback(async (): Promise<{
+    handReady: boolean;
+    faceReady: boolean;
+  }> => {
+    const tasks: Array<Promise<void>> = [];
+    const errors: string[] = [];
+
+    let handReady = false;
+    let faceReady = false;
+
+    if (settingsRef.current.enableHandDetection) {
+      const handTracker = getHandTracker();
+      if (handTracker.getStatus() === 'ready') {
+        setHandTrackerStatus('ready');
+        handReady = true;
+      } else {
+        tasks.push(
+          handTracker
+            .initialize({
+              maxHands: settingsRef.current.maxHands,
+              minDetectionConfidence:
+                settingsRef.current.minDetectionConfidence,
+              onStatusChange: (status, detail) => {
+                setHandTrackerStatus(status);
+                if (detail) setStatusDetail(detail);
+              },
+            })
+            .then(() => {
+              handReady = true;
+            })
+            .catch((err) => {
+              const msg =
+                err instanceof Error ? err.message : '手部模型初始化失敗';
+              setHandTrackerStatus('error');
+              errors.push(msg);
+            })
+        );
+      }
     }
 
-    setTrackerError(null);
-    try {
-      await tracker.initialize({
-        maxHands: settingsRef.current.maxHands,
-        minDetectionConfidence: settingsRef.current.minDetectionConfidence,
-        onStatusChange: (status, detail) => {
-          setTrackerStatus(status);
-          if (detail) setStatusDetail(detail);
-        },
-      });
-      return tracker;
-    } catch (error) {
-      const msg =
-        error instanceof Error ? error.message : '無法初始化手部辨識模型';
-      setTrackerStatus('error');
-      setTrackerError(msg);
-      return null;
+    if (settingsRef.current.enableFaceDetection) {
+      const faceTracker = getFaceTracker();
+      if (faceTracker.getStatus() === 'ready') {
+        setFaceTrackerStatus('ready');
+        faceReady = true;
+      } else {
+        tasks.push(
+          faceTracker
+            .initialize({
+              maxFaces: settingsRef.current.maxFaces,
+              minDetectionConfidence:
+                settingsRef.current.minDetectionConfidence,
+              onStatusChange: (status, detail) => {
+                setFaceTrackerStatus(status);
+                if (detail) setStatusDetail(detail);
+              },
+            })
+            .then(() => {
+              faceReady = true;
+            })
+            .catch((err) => {
+              const msg =
+                err instanceof Error ? err.message : '臉部模型初始化失敗';
+              setFaceTrackerStatus('error');
+              errors.push(msg);
+            })
+        );
+      }
     }
-  }, [getHandTracker]);
+
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
+
+    if (!handReady && !faceReady && errors.length > 0) {
+      setTrackerError(errors.join('；'));
+    } else {
+      setTrackerError(null);
+    }
+
+    return { handReady, faceReady };
+  }, [getFaceTracker, getHandTracker]);
 
   // Continuous rAF loop for video streams (webcam or uploaded video)
   const startVideoLoop = useCallback(
@@ -336,44 +578,69 @@ export const App: React.FC = () => {
       let frameCounter = 0;
       let fpsWindowStart = performance.now();
       let lastTelemetryCommit = fpsWindowStart;
-      let lastHandsCommit = 0;
-      let lastHandsSig = '';
+      let lastUiCommit = 0;
+      let lastSig = '';
       let emaLatency = 0;
 
       const tick = (now: number) => {
         if (modeRef.current !== sourceMode) return;
 
         const video = videoRef.current;
-        const tracker = handTrackerRef.current;
+        const handTracker = handTrackerRef.current;
+        const faceTracker = faceTrackerRef.current;
 
-        if (
+        const canReadVideo =
           video &&
-          tracker &&
-          tracker.getStatus() === 'ready' &&
           video.readyState >= 2 &&
           video.videoWidth > 0 &&
           !video.paused &&
-          !video.ended
-        ) {
+          !video.ended;
+
+        const handReady =
+          settingsRef.current.enableHandDetection &&
+          handTracker &&
+          handTracker.getStatus() === 'ready';
+        const faceReady =
+          settingsRef.current.enableFaceDetection &&
+          faceTracker &&
+          faceTracker.getStatus() === 'ready';
+
+        if (canReadVideo && (handReady || faceReady)) {
           const t0 = performance.now();
-          const rawHands = tracker.detectVideoFrame(video, t0);
+          const rawHands = handReady
+            ? handTracker.detectVideoFrame(video, t0)
+            : [];
+          const rawFaces = faceReady
+            ? faceTracker.detectVideoFrame(video, performance.now())
+            : [];
           const dt = performance.now() - t0;
           emaLatency = emaLatency === 0 ? dt : emaLatency * 0.8 + dt * 0.2;
 
-          const hands = buildDetectedHands(rawHands, true);
-          drawHandsToCanvas(
+          const newHistory: UnifiedHistoryEntry[] = [];
+          const epochNow = Date.now();
+          const hands = settingsRef.current.enableHandDetection
+            ? buildDetectedHands(rawHands, true, newHistory, epochNow)
+            : [];
+          const faces = settingsRef.current.enableFaceDetection
+            ? buildDetectedFaces(rawFaces, true, newHistory, epochNow)
+            : [];
+
+          if (newHistory.length > 0) {
+            pushHistoryEntries(newHistory);
+          }
+
+          drawOverlaysToCanvas(
             hands,
+            faces,
             sourceMode === 'webcam' ? settingsRef.current.mirror : false
           );
 
-          const sig = getHandsSignature(hands);
-          if (
-            sig !== lastHandsSig ||
-            now - lastHandsCommit >= UI_HANDS_THROTTLE_MS
-          ) {
-            lastHandsSig = sig;
-            lastHandsCommit = now;
+          const sig = getDetectionSignature(hands, faces);
+          if (sig !== lastSig || now - lastUiCommit >= UI_UPDATE_THROTTLE_MS) {
+            lastSig = sig;
+            lastUiCommit = now;
             setDetectedHands(hands);
+            setDetectedFaces(faces);
           }
 
           frameCounter += 1;
@@ -395,18 +662,24 @@ export const App: React.FC = () => {
 
       rafIdRef.current = requestAnimationFrame(tick);
     },
-    [buildDetectedHands, drawHandsToCanvas, stopLoop]
+    [
+      buildDetectedFaces,
+      buildDetectedHands,
+      drawOverlaysToCanvas,
+      pushHistoryEntries,
+      stopLoop,
+    ]
   );
 
-  // Continuous rAF loop for Interactive Demo Mode (real classifyHand -> GestureSmoother -> renderHandsOverlay)
+  // Continuous rAF loop for Interactive Demo Mode
   const startDemoLoop = useCallback(() => {
     stopLoop();
 
     let frameCounter = 0;
     let fpsWindowStart = performance.now();
     let lastTelemetryCommit = fpsWindowStart;
-    let lastHandsCommit = 0;
-    let lastHandsSig = '';
+    let lastUiCommit = 0;
+    let lastSig = '';
     let emaLatency = 0;
 
     const tick = (now: number) => {
@@ -414,7 +687,9 @@ export const App: React.FC = () => {
 
       const t0 = performance.now();
       const timeSec = now / 1000;
-      const { gesture, handedness, dualHand } = demoStateRef.current;
+      const { gesture, handedness, dualHand, expression } =
+        demoStateRef.current;
+      const { enableHandDetection, enableFaceDetection } = settingsRef.current;
 
       const rawHands: Array<{
         landmarks: NormalizedLandmark[];
@@ -422,52 +697,96 @@ export const App: React.FC = () => {
         handednessScore: number;
       }> = [];
 
-      const primaryLandmarks = getPresetLandmarks(gesture, handedness, timeSec);
-      if (dualHand) {
-        const primaryOffset = handedness === 'Left' ? -0.18 : 0.18;
-        rawHands.push({
-          landmarks: offsetLandmarksX(primaryLandmarks, primaryOffset),
+      if (enableHandDetection) {
+        const primaryLandmarks = getPresetLandmarks(
+          gesture,
           handedness,
-          handednessScore: 0.99,
-        });
-
-        const secondHandedness: Exclude<Handedness, 'Unknown'> =
-          handedness === 'Right' ? 'Left' : 'Right';
-        const secondGesture: Exclude<GestureId, 'unknown'> =
-          gesture === 'victory' ? 'open_palm' : 'victory';
-        const secondLandmarks = getPresetLandmarks(
-          secondGesture,
-          secondHandedness,
-          timeSec + 1.1
+          timeSec
         );
-        const secondOffset = secondHandedness === 'Left' ? -0.18 : 0.18;
-        rawHands.push({
-          landmarks: offsetLandmarksX(secondLandmarks, secondOffset),
-          handedness: secondHandedness,
-          handednessScore: 0.98,
-        });
-      } else {
-        rawHands.push({
-          landmarks: primaryLandmarks,
-          handedness,
-          handednessScore: 0.99,
-        });
+        const yOffset = enableFaceDetection ? 0.08 : 0;
+
+        if (dualHand) {
+          const sideSpread = enableFaceDetection ? 0.27 : 0.18;
+          const primaryOffset =
+            handedness === 'Left' ? -sideSpread : sideSpread;
+          rawHands.push({
+            landmarks: offsetLandmarks(
+              primaryLandmarks,
+              primaryOffset,
+              yOffset
+            ),
+            handedness,
+            handednessScore: 0.99,
+          });
+
+          const secondHandedness: Exclude<Handedness, 'Unknown'> =
+            handedness === 'Right' ? 'Left' : 'Right';
+          const secondGesture: Exclude<GestureId, 'unknown'> =
+            gesture === 'victory' ? 'open_palm' : 'victory';
+          const secondLandmarks = getPresetLandmarks(
+            secondGesture,
+            secondHandedness,
+            timeSec + 1.1
+          );
+          const secondOffset =
+            secondHandedness === 'Left' ? -sideSpread : sideSpread;
+          rawHands.push({
+            landmarks: offsetLandmarks(
+              secondLandmarks,
+              secondOffset,
+              yOffset
+            ),
+            handedness: secondHandedness,
+            handednessScore: 0.98,
+          });
+        } else {
+          const singleOffset = enableFaceDetection
+            ? handedness === 'Left'
+              ? -0.24
+              : 0.24
+            : 0;
+          rawHands.push({
+            landmarks: offsetLandmarks(primaryLandmarks, singleOffset, yOffset),
+            handedness,
+            handednessScore: 0.99,
+          });
+        }
       }
 
-      const hands = buildDetectedHands(rawHands, true);
+      const rawFaces: Array<{
+        landmarks: NormalizedLandmark[];
+        blendshapes: FaceBlendshapeMap;
+      }> = [];
+
+      if (enableFaceDetection) {
+        const presetFace = getPresetFace(expression, timeSec);
+        rawFaces.push(presetFace);
+      }
+
+      const newHistory: UnifiedHistoryEntry[] = [];
+      const epochNow = Date.now();
+      const hands = enableHandDetection
+        ? buildDetectedHands(rawHands, true, newHistory, epochNow)
+        : [];
+      const faces = enableFaceDetection
+        ? buildDetectedFaces(rawFaces, true, newHistory, epochNow)
+        : [];
+
+      if (newHistory.length > 0) {
+        pushHistoryEntries(newHistory);
+      }
+
       const dt = performance.now() - t0;
       emaLatency = emaLatency === 0 ? dt : emaLatency * 0.8 + dt * 0.2;
 
-      drawHandsToCanvas(hands, false);
+      drawOverlaysToCanvas(hands, faces, false);
 
-      const sig = getHandsSignature(hands);
-      if (
-        sig !== lastHandsSig ||
-        now - lastHandsCommit >= UI_HANDS_THROTTLE_MS
-      ) {
-        lastHandsSig = sig;
-        lastHandsCommit = now;
+      const sig = getDetectionSignature(hands, faces);
+      if (sig !== lastSig || now - lastUiCommit >= UI_UPDATE_THROTTLE_MS) {
+        lastSig = sig;
+        lastUiCommit = now;
         setDetectedHands(hands);
+        setDetectedFaces(faces);
       }
 
       frameCounter += 1;
@@ -486,16 +805,24 @@ export const App: React.FC = () => {
     };
 
     rafIdRef.current = requestAnimationFrame(tick);
-  }, [buildDetectedHands, drawHandsToCanvas, stopLoop]);
+  }, [
+    buildDetectedFaces,
+    buildDetectedHands,
+    drawOverlaysToCanvas,
+    pushHistoryEntries,
+    stopLoop,
+  ]);
 
   const stopCamera = useCallback(() => {
     stopLoop();
     cameraControllerRef.current?.stop();
     setIsCameraActive(false);
     setDetectedHands([]);
+    setDetectedFaces([]);
     setFps(0);
     setLatencyMs(0);
-    smootherRef.current.reset();
+    gestureSmootherRef.current.reset();
+    expressionSmootherRef.current.reset();
     clearCanvas();
   }, [clearCanvas, stopLoop]);
 
@@ -519,9 +846,14 @@ export const App: React.FC = () => {
           setSelectedDeviceId(devices[0].deviceId);
         }
 
-        const tracker = await ensureTrackerReady();
-        if (tracker && modeRef.current === 'webcam' && controller.isActive()) {
-          smootherRef.current.reset();
+        const { handReady, faceReady } = await ensureTrackersReady();
+        if (
+          (handReady || faceReady) &&
+          modeRef.current === 'webcam' &&
+          controller.isActive()
+        ) {
+          gestureSmootherRef.current.reset();
+          expressionSmootherRef.current.reset();
           startVideoLoop('webcam');
         }
       } catch (error) {
@@ -534,7 +866,7 @@ export const App: React.FC = () => {
       }
     },
     [
-      ensureTrackerReady,
+      ensureTrackersReady,
       getCameraController,
       selectedDeviceId,
       startVideoLoop,
@@ -564,21 +896,50 @@ export const App: React.FC = () => {
     const img = imageRef.current;
     if (!img || !img.complete || img.naturalWidth <= 0) return;
 
-    const tracker = await ensureTrackerReady();
-    if (!tracker || modeRef.current !== 'upload') return;
+    const { handReady, faceReady } = await ensureTrackersReady();
+    if ((!handReady && !faceReady) || modeRef.current !== 'upload') return;
 
     const t0 = performance.now();
-    const rawHands = await tracker.detectImage(img);
+    const [rawHands, rawFaces] = await Promise.all([
+      handReady && handTrackerRef.current
+        ? handTrackerRef.current.detectImage(img)
+        : Promise.resolve([]),
+      faceReady && faceTrackerRef.current
+        ? faceTrackerRef.current.detectImage(img)
+        : Promise.resolve([]),
+    ]);
     const dt = performance.now() - t0;
 
-    smootherRef.current.reset();
-    const hands = buildDetectedHands(rawHands, false);
+    gestureSmootherRef.current.reset();
+    expressionSmootherRef.current.reset();
+
+    const newHistory: UnifiedHistoryEntry[] = [];
+    const epochNow = Date.now();
+    const hands = settingsRef.current.enableHandDetection
+      ? buildDetectedHands(rawHands, false, newHistory, epochNow)
+      : [];
+    const faces = settingsRef.current.enableFaceDetection
+      ? buildDetectedFaces(rawFaces, false, newHistory, epochNow)
+      : [];
+
+    if (newHistory.length > 0) {
+      pushHistoryEntries(newHistory);
+    }
+
     lastImageHandsRef.current = hands;
+    lastImageFacesRef.current = faces;
     setDetectedHands(hands);
+    setDetectedFaces(faces);
     setLatencyMs(Number(dt.toFixed(1)));
     setFps(0);
-    drawHandsToCanvas(hands, false);
-  }, [buildDetectedHands, drawHandsToCanvas, ensureTrackerReady]);
+    drawOverlaysToCanvas(hands, faces, false);
+  }, [
+    buildDetectedFaces,
+    buildDetectedHands,
+    drawOverlaysToCanvas,
+    ensureTrackersReady,
+    pushHistoryEntries,
+  ]);
 
   const handleUploadFile = useCallback(
     (file: File) => {
@@ -587,9 +948,12 @@ export const App: React.FC = () => {
       if (!isImage && !isVideo) return;
 
       stopLoop();
-      smootherRef.current.reset();
+      gestureSmootherRef.current.reset();
+      expressionSmootherRef.current.reset();
       lastImageHandsRef.current = [];
+      lastImageFacesRef.current = [];
       setDetectedHands([]);
+      setDetectedFaces([]);
       clearCanvas();
 
       if (uploadedUrlRef.current) {
@@ -618,10 +982,13 @@ export const App: React.FC = () => {
       uploadedUrlRef.current = null;
     }
     lastImageHandsRef.current = [];
-    smootherRef.current.reset();
+    lastImageFacesRef.current = [];
+    gestureSmootherRef.current.reset();
+    expressionSmootherRef.current.reset();
     setUploadedMedia(null);
     setIsVideoPlaying(false);
     setDetectedHands([]);
+    setDetectedFaces([]);
     setFps(0);
     setLatencyMs(0);
     clearCanvas();
@@ -632,18 +999,19 @@ export const App: React.FC = () => {
     const video = videoRef.current;
     if (!video) return;
 
-    const tracker = await ensureTrackerReady();
-    if (!tracker || modeRef.current !== 'upload') return;
+    const { handReady, faceReady } = await ensureTrackersReady();
+    if ((!handReady && !faceReady) || modeRef.current !== 'upload') return;
 
     try {
       await video.play();
       setIsVideoPlaying(true);
-      smootherRef.current.reset();
+      gestureSmootherRef.current.reset();
+      expressionSmootherRef.current.reset();
       startVideoLoop('upload');
     } catch {
       setIsVideoPlaying(false);
     }
-  }, [ensureTrackerReady, startVideoLoop]);
+  }, [ensureTrackersReady, startVideoLoop]);
 
   const handleToggleVideoPlay = useCallback(async () => {
     const video = videoRef.current;
@@ -677,9 +1045,12 @@ export const App: React.FC = () => {
         videoRef.current.pause();
       }
       setIsVideoPlaying(false);
-      smootherRef.current.reset();
+      gestureSmootherRef.current.reset();
+      expressionSmootherRef.current.reset();
       lastImageHandsRef.current = [];
+      lastImageFacesRef.current = [];
       setDetectedHands([]);
+      setDetectedFaces([]);
       setFps(0);
       setLatencyMs(0);
       clearCanvas();
@@ -693,7 +1064,7 @@ export const App: React.FC = () => {
     [clearCanvas, startDemoLoop, stopLoop]
   );
 
-  // Sync settings updates to HandTracker, GestureSmoother, and static image overlay
+  // Sync settings updates to HandTracker, FaceTracker, smoothers, and static image overlay
   const handleUpdateSettings = useCallback(
     (patch: Partial<DetectionSettings>) => {
       setSettings((prev) => {
@@ -705,10 +1076,19 @@ export const App: React.FC = () => {
             ...(patch.mirror !== undefined ? { mirror: patch.mirror } : {}),
             ...(patch.renderOptions ?? {}),
           },
+          faceRenderOptions: {
+            ...prev.faceRenderOptions,
+            ...(patch.mirror !== undefined ? { mirror: patch.mirror } : {}),
+            ...(patch.faceRenderOptions ?? {}),
+          },
         };
         settingsRef.current = next;
 
-        smootherRef.current.updateOptions({
+        gestureSmootherRef.current.updateOptions({
+          windowSize: next.smoothingWindow,
+          minStableFrames: next.minStableFrames,
+        });
+        expressionSmootherRef.current.updateOptions({
           windowSize: next.smoothingWindow,
           minStableFrames: next.minStableFrames,
         });
@@ -719,18 +1099,60 @@ export const App: React.FC = () => {
             minDetectionConfidence: next.minDetectionConfidence,
           });
         }
+        if (faceTrackerRef.current) {
+          void faceTrackerRef.current.updateOptions({
+            maxFaces: next.maxFaces,
+            minDetectionConfidence: next.minDetectionConfidence,
+          });
+        }
+
+        if (!next.enableHandDetection) {
+          gestureSmootherRef.current.reset();
+          setDetectedHands([]);
+        }
+        if (!next.enableFaceDetection) {
+          expressionSmootherRef.current.reset();
+          setDetectedFaces([]);
+        }
+
+        // If a tracker was turned on while already streaming/analyzing, initialize it on demand
+        const turnedOnTracker =
+          (!prev.enableHandDetection && next.enableHandDetection) ||
+          (!prev.enableFaceDetection && next.enableFaceDetection);
+
+        if (
+          turnedOnTracker &&
+          ((modeRef.current === 'webcam' &&
+            cameraControllerRef.current?.isActive()) ||
+            (modeRef.current === 'upload' && Boolean(uploadedUrlRef.current)))
+        ) {
+          if (
+            modeRef.current === 'upload' &&
+            imageRef.current &&
+            imageRef.current.complete
+          ) {
+            void analyzeStaticImage();
+          } else {
+            void ensureTrackersReady();
+          }
+        }
 
         if (
           modeRef.current === 'upload' &&
-          lastImageHandsRef.current.length > 0
+          (lastImageHandsRef.current.length > 0 ||
+            lastImageFacesRef.current.length > 0)
         ) {
-          drawHandsToCanvas(lastImageHandsRef.current, false);
+          drawOverlaysToCanvas(
+            next.enableHandDetection ? lastImageHandsRef.current : [],
+            next.enableFaceDetection ? lastImageFacesRef.current : [],
+            false
+          );
         }
 
         return next;
       });
     },
-    [drawHandsToCanvas]
+    [analyzeStaticImage, drawOverlaysToCanvas, ensureTrackersReady]
   );
 
   const handleUpdateRenderOptions = useCallback(
@@ -738,6 +1160,18 @@ export const App: React.FC = () => {
       handleUpdateSettings({
         renderOptions: {
           ...settingsRef.current.renderOptions,
+          ...patch,
+        },
+      });
+    },
+    [handleUpdateSettings]
+  );
+
+  const handleUpdateFaceRenderOptions = useCallback(
+    (patch: Partial<FaceRenderOptions>) => {
+      handleUpdateSettings({
+        faceRenderOptions: {
+          ...settingsRef.current.faceRenderOptions,
           ...patch,
         },
       });
@@ -763,8 +1197,10 @@ export const App: React.FC = () => {
         rafIdRef.current = null;
       }
       cameraControllerRef.current?.stop();
-      smootherRef.current.reset();
+      gestureSmootherRef.current.reset();
+      expressionSmootherRef.current.reset();
       handTrackerRef.current?.dispose();
+      faceTrackerRef.current?.dispose();
       if (uploadedUrlRef.current) {
         URL.revokeObjectURL(uploadedUrlRef.current);
         uploadedUrlRef.current = null;
@@ -779,12 +1215,16 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell">
       <TelemetryBar
-        trackerStatus={trackerStatus}
+        trackerStatus={combinedTrackerStatus}
         statusDetail={statusDetail}
         fps={fps}
         latencyMs={latencyMs}
         detectedHandCount={detectedHands.length}
         maxHands={settings.maxHands}
+        detectedFaceCount={detectedFaces.length}
+        maxFaces={settings.maxFaces}
+        enableHandDetection={settings.enableHandDetection}
+        enableFaceDetection={settings.enableFaceDetection}
         mode={mode}
       />
 
@@ -814,12 +1254,13 @@ export const App: React.FC = () => {
             isCameraActive={isCameraActive}
             isCameraStarting={isCameraStarting}
             cameraError={cameraError}
-            trackerStatus={trackerStatus}
+            trackerStatus={combinedTrackerStatus}
             trackerError={trackerError}
             detectedHands={detectedHands}
+            detectedFaces={detectedFaces}
             uploadedMedia={uploadedMedia}
             onStartCamera={() => void startCamera()}
-            onRetryModel={() => void ensureTrackerReady()}
+            onRetryModel={() => void ensureTrackersReady()}
             onUploadFile={handleUploadFile}
             onOpenFilePicker={() => fileInputRef.current?.click()}
             onVideoMetadataLoaded={() => void handleVideoMetadataLoaded()}
@@ -837,6 +1278,7 @@ export const App: React.FC = () => {
             onToggleCamera={handleToggleCamera}
             onUpdateSettings={handleUpdateSettings}
             onUpdateRenderOptions={handleUpdateRenderOptions}
+            onUpdateFaceRenderOptions={handleUpdateFaceRenderOptions}
             uploadedMedia={uploadedMedia}
             isVideoPlaying={isVideoPlaying}
             onOpenFilePicker={() => fileInputRef.current?.click()}
@@ -845,14 +1287,27 @@ export const App: React.FC = () => {
             demoGesture={demoGesture}
             demoHandedness={demoHandedness}
             demoDualHand={demoDualHand}
+            demoExpression={demoExpression}
             onDemoGestureChange={setDemoGesture}
             onDemoHandednessChange={setDemoHandedness}
             onToggleDemoDualHand={handleToggleDemoDualHand}
+            onDemoExpressionChange={setDemoExpression}
           />
         </div>
 
         <aside className="sidebar-column" aria-label="側邊即時分析面板">
-          <HandStatusPanel hands={detectedHands} />
+          <FaceStatusPanel
+            faces={detectedFaces}
+            mode={mode}
+            enabled={settings.enableFaceDetection}
+            selectedDemoExpression={demoExpression}
+            onSelectDemoExpression={setDemoExpression}
+          />
+
+          <HandStatusPanel
+            hands={detectedHands}
+            enabled={settings.enableHandDetection}
+          />
 
           <GestureHistory
             entries={history}

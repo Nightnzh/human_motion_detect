@@ -113,9 +113,12 @@ export function renderHandsOverlay(
   width: number,
   height: number,
   hands: DetectedHand[],
-  options: RenderOptions
+  options: RenderOptions,
+  skipClear = false
 ): void {
-  ctx.clearRect(0, 0, width, height);
+  if (!skipClear) {
+    ctx.clearRect(0, 0, width, height);
+  }
 
   if (!hands.length || width <= 0 || height <= 0) {
     return;

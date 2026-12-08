@@ -14,6 +14,8 @@ import type {
   InputMode,
   TrackerStatus,
 } from '../types/gesture';
+import type { DetectedFace } from '../types/face';
+import { EXPRESSION_CATALOG } from '../core';
 
 export interface UploadedMediaInfo {
   type: 'image' | 'video';
@@ -34,6 +36,7 @@ export interface StageViewportProps {
   trackerStatus: TrackerStatus;
   trackerError: string | null;
   detectedHands: DetectedHand[];
+  detectedFaces: DetectedFace[];
   uploadedMedia: UploadedMediaInfo | null;
   onStartCamera: () => void;
   onRetryModel: () => void;
@@ -62,6 +65,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
   trackerStatus,
   trackerError,
   detectedHands,
+  detectedFaces,
   uploadedMedia,
   onStartCamera,
   onRetryModel,
@@ -235,7 +239,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
                   : '準備好進行即時手勢追蹤'}
               </h2>
               <p className="overlay-desc">
-                系統支援 12 種常見手勢與雙手骨架即時渲染。您也可以直接開啟互動模擬模式，無需攝影機即可體驗完整辨識管線。
+                系統支援 12 種手勢與 8 種臉部表情即時追蹤。您也可以直接開啟互動模擬模式，無需攝影機即可體驗完整辨識管線。
               </p>
               <div className="overlay-actions">
                 <button
@@ -460,8 +464,8 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           <canvas ref={canvasRef} className="stage-canvas" />
         </div>
 
-        {/* Floating Corner Gesture HUD */}
-        {detectedHands.length > 0 && (
+        {/* Floating Corner Gesture & Expression HUD */}
+        {(detectedHands.length > 0 || detectedFaces.length > 0) && (
           <div className="stage-hud-stack" aria-live="polite">
             {detectedHands.map((hand) => {
               const confPct = Math.round(
@@ -469,7 +473,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
               );
               return (
                 <div
-                  key={`${hand.handIndex}-${hand.handedness}`}
+                  key={`hand-${hand.handIndex}-${hand.handedness}`}
                   className="stage-hud-badge"
                 >
                   <span className="stage-hud-emoji" aria-hidden="true">
@@ -486,6 +490,39 @@ export const StageViewport: React.FC<StageViewportProps> = ({
                     </div>
                     <div className="stage-hud-bottom">
                       <span>{hand.prediction.metadata.labelEn}</span>
+                      <span className="stage-hud-confidence">{confPct}%</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {detectedFaces.map((face) => {
+              const activeExpr = face.stableExpression || face.prediction.expression;
+              const meta = EXPRESSION_CATALOG[activeExpr] ?? face.prediction.metadata;
+              const confPct = Math.round(
+                (face.stableConfidence || face.prediction.confidence) * 100
+              );
+              return (
+                <div
+                  key={`face-${face.faceIndex}`}
+                  className="stage-hud-badge stage-hud-badge--face"
+                  style={{ borderColor: meta.accentColor }}
+                >
+                  <span className="stage-hud-emoji" aria-hidden="true">
+                    {meta.emoji}
+                  </span>
+                  <div className="stage-hud-info">
+                    <div className="stage-hud-top">
+                      <span className="stage-hud-zh">{meta.labelZh}</span>
+                      <span className="stage-hud-hand-pill stage-hud-hand-pill--face">
+                        {detectedFaces.length > 1
+                          ? `人臉 #${face.faceIndex + 1}`
+                          : '臉部表情'}
+                      </span>
+                    </div>
+                    <div className="stage-hud-bottom">
+                      <span>{meta.labelEn}</span>
                       <span className="stage-hud-confidence">{confPct}%</span>
                     </div>
                   </div>

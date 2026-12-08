@@ -1,5 +1,12 @@
 import React from 'react';
-import { Activity, Cpu, Gauge, Hand, Radio } from 'lucide-react';
+import {
+  Activity,
+  Cpu,
+  Gauge,
+  Hand,
+  Radio,
+  Smile,
+} from 'lucide-react';
 import type { InputMode, TrackerStatus } from '../types/gesture';
 
 export interface TelemetryBarProps {
@@ -9,6 +16,10 @@ export interface TelemetryBarProps {
   latencyMs: number;
   detectedHandCount: number;
   maxHands: 1 | 2;
+  detectedFaceCount: number;
+  maxFaces: 1 | 2;
+  enableHandDetection: boolean;
+  enableFaceDetection: boolean;
   mode: InputMode;
 }
 
@@ -32,6 +43,10 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
   latencyMs,
   detectedHandCount,
   maxHands,
+  detectedFaceCount,
+  maxFaces,
+  enableHandDetection,
+  enableFaceDetection,
   mode,
 }) => {
   return (
@@ -42,7 +57,7 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
         </div>
         <div className="brand-text">
           <div className="brand-title-row">
-            <h1 className="brand-title">即時人類手勢辨識系統</h1>
+            <h1 className="brand-title">即時手勢與表情辨識系統</h1>
             <span
               className="status-badge"
               data-status={trackerStatus}
@@ -54,7 +69,7 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
           </div>
           <p className="brand-subtitle">
             {statusDetail ||
-              'MediaPipe 21 關鍵點追蹤與幾何時序平滑手勢辨識引擎'}
+              'MediaPipe 手部 21 關鍵點與臉部表情網格即時混成辨識引擎'}
           </p>
         </div>
       </div>
@@ -91,7 +106,19 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
           <div className="telemetry-pill-content">
             <span className="telemetry-label">偵測手數</span>
             <span className="telemetry-value">
-              {detectedHandCount} / {maxHands}
+              {enableHandDetection ? `${detectedHandCount} / ${maxHands}` : '停用'}
+            </span>
+          </div>
+        </div>
+
+        <div className="telemetry-pill">
+          <span className="telemetry-pill-icon" aria-hidden="true">
+            <Smile size={15} />
+          </span>
+          <div className="telemetry-pill-content">
+            <span className="telemetry-label">偵測臉數</span>
+            <span className="telemetry-value">
+              {enableFaceDetection ? `${detectedFaceCount} / ${maxFaces}` : '停用'}
             </span>
           </div>
         </div>

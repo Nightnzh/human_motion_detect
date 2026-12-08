@@ -1,16 +1,19 @@
 import React from 'react';
 import { History, Trash2 } from 'lucide-react';
-import type { GestureHistoryEntry, Handedness } from '../types/gesture';
 
-export interface GestureHistoryProps {
-  entries: GestureHistoryEntry[];
-  onClear: () => void;
+export interface UnifiedHistoryEntry {
+  id: string;
+  kind: 'hand' | 'face';
+  timestamp: number;
+  subjectLabel: string;
+  labelZh: string;
+  emoji: string;
+  confidence: number;
 }
 
-function formatHandednessZh(handedness: Handedness): string {
-  if (handedness === 'Left') return '左手';
-  if (handedness === 'Right') return '右手';
-  return '手部';
+export interface GestureHistoryProps {
+  entries: UnifiedHistoryEntry[];
+  onClear: () => void;
 }
 
 function formatTime(timestamp: number): string {
@@ -28,13 +31,13 @@ export const GestureHistory: React.FC<GestureHistoryProps> = ({
   onClear,
 }) => {
   return (
-    <section className="panel" aria-label="手勢辨識紀錄">
+    <section className="panel" aria-label="手勢與表情辨識紀錄">
       <div className="panel-header">
         <h2 className="panel-title">
           <span className="panel-title-icon" aria-hidden="true">
             <History size={16} />
           </span>
-          穩定手勢紀錄
+          穩定辨識紀錄
         </h2>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -54,7 +57,7 @@ export const GestureHistory: React.FC<GestureHistoryProps> = ({
       <div className="panel-body">
         {entries.length === 0 ? (
           <div className="empty-state">
-            尚無已確認的手勢轉換紀錄，偵測到穩定手勢後將自動記錄時間軸。
+            尚無已確認的手勢或表情轉換紀錄，偵測到穩定狀態後將自動記錄時間軸。
           </div>
         ) : (
           <div className="history-list" role="log" aria-live="polite">
@@ -66,8 +69,17 @@ export const GestureHistory: React.FC<GestureHistoryProps> = ({
                   </span>
                   <div>
                     <div className="history-label">{entry.labelZh}</div>
-                    <div className="history-hand">
-                      {formatHandednessZh(entry.handedness)}
+                    <div className="history-meta-row">
+                      <span
+                        className={`history-kind-pill ${
+                          entry.kind === 'face'
+                            ? 'history-kind-pill--face'
+                            : 'history-kind-pill--hand'
+                        }`}
+                      >
+                        {entry.kind === 'face' ? '表情' : '手勢'}
+                      </span>
+                      <span className="history-hand">{entry.subjectLabel}</span>
                     </div>
                   </div>
                 </div>

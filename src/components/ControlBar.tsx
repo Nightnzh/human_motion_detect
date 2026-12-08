@@ -3,13 +3,16 @@ import {
   Camera,
   CameraOff,
   FlipHorizontal2,
+  Hand,
   Pause,
   Play,
   SlidersHorizontal,
+  Smile,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { SUPPORTED_GESTURES } from '../core';
+import { SUPPORTED_EXPRESSIONS, SUPPORTED_GESTURES } from '../core';
+import type { ExpressionId, FaceRenderOptions } from '../types/face';
 import type {
   DetectionSettings,
   GestureId,
@@ -30,6 +33,7 @@ export interface ControlBarProps {
   onToggleCamera: () => void;
   onUpdateSettings: (patch: Partial<DetectionSettings>) => void;
   onUpdateRenderOptions: (patch: Partial<RenderOptions>) => void;
+  onUpdateFaceRenderOptions: (patch: Partial<FaceRenderOptions>) => void;
   // Upload mode props
   uploadedMedia: UploadedMediaInfo | null;
   isVideoPlaying: boolean;
@@ -40,9 +44,11 @@ export interface ControlBarProps {
   demoGesture: Exclude<GestureId, 'unknown'>;
   demoHandedness: Exclude<Handedness, 'Unknown'>;
   demoDualHand: boolean;
+  demoExpression: ExpressionId;
   onDemoGestureChange: (gesture: Exclude<GestureId, 'unknown'>) => void;
   onDemoHandednessChange: (handedness: Exclude<Handedness, 'Unknown'>) => void;
   onToggleDemoDualHand: () => void;
+  onDemoExpressionChange: (expression: ExpressionId) => void;
 }
 
 export const ControlBar: React.FC<ControlBarProps> = ({
@@ -56,6 +62,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
   onToggleCamera,
   onUpdateSettings,
   onUpdateRenderOptions,
+  onUpdateFaceRenderOptions,
   uploadedMedia,
   isVideoPlaying,
   onOpenFilePicker,
@@ -64,11 +71,13 @@ export const ControlBar: React.FC<ControlBarProps> = ({
   demoGesture,
   demoHandedness,
   demoDualHand,
+  demoExpression,
   onDemoGestureChange,
   onDemoHandednessChange,
   onToggleDemoDualHand,
+  onDemoExpressionChange,
 }) => {
-  const { renderOptions } = settings;
+  const { renderOptions, faceRenderOptions } = settings;
 
   return (
     <section className="panel" aria-label="控制面板與參數調整">
@@ -82,6 +91,40 @@ export const ControlBar: React.FC<ControlBarProps> = ({
       </div>
 
       <div className="panel-body control-bar">
+        {/* Detection feature switches */}
+        <div className="control-section">
+          <span className="control-section-label">偵測模組開關</span>
+          <div className="control-row">
+            <button
+              type="button"
+              className="toggle-chip"
+              aria-pressed={settings.enableHandDetection}
+              onClick={() =>
+                onUpdateSettings({
+                  enableHandDetection: !settings.enableHandDetection,
+                })
+              }
+            >
+              <Hand size={13} />
+              手勢偵測
+            </button>
+
+            <button
+              type="button"
+              className="toggle-chip"
+              aria-pressed={settings.enableFaceDetection}
+              onClick={() =>
+                onUpdateSettings({
+                  enableFaceDetection: !settings.enableFaceDetection,
+                })
+              }
+            >
+              <Smile size={13} />
+              臉部表情
+            </button>
+          </div>
+        </div>
+
         {/* Mode-specific controls */}
         <div className="control-section">
           <span className="control-section-label">
@@ -189,6 +232,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
                 className="select-input"
                 aria-label="選擇預設手勢"
                 value={demoGesture}
+                disabled={!settings.enableHandDetection}
                 onChange={(e) =>
                   onDemoGestureChange(
                     e.target.value as Exclude<GestureId, 'unknown'>
@@ -202,6 +246,22 @@ export const ControlBar: React.FC<ControlBarProps> = ({
                 ))}
               </select>
 
+              <select
+                className="select-input"
+                aria-label="選擇預設臉部表情"
+                value={demoExpression}
+                disabled={!settings.enableFaceDetection}
+                onChange={(e) =>
+                  onDemoExpressionChange(e.target.value as ExpressionId)
+                }
+              >
+                {SUPPORTED_EXPRESSIONS.map((expr) => (
+                  <option key={expr.id} value={expr.id}>
+                    {expr.emoji} {expr.labelZh}（{expr.labelEn}）
+                  </option>
+                ))}
+              </select>
+
               <div
                 className="segmented-group"
                 role="group"
@@ -211,6 +271,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
                   type="button"
                   className="segmented-btn"
                   aria-pressed={demoHandedness === 'Right'}
+                  disabled={!settings.enableHandDetection}
                   onClick={() => onDemoHandednessChange('Right')}
                 >
                   右手
@@ -219,6 +280,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
                   type="button"
                   className="segmented-btn"
                   aria-pressed={demoHandedness === 'Left'}
+                  disabled={!settings.enableHandDetection}
                   onClick={() => onDemoHandednessChange('Left')}
                 >
                   左手
@@ -229,6 +291,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
                 type="button"
                 className="toggle-chip"
                 aria-pressed={demoDualHand}
+                disabled={!settings.enableHandDetection}
                 onClick={onToggleDemoDualHand}
               >
                 <span className="toggle-chip-dot" aria-hidden="true" />
@@ -240,7 +303,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 
         {/* Visualization & sensitivity controls */}
         <div className="control-section">
-          <span className="control-section-label">骨架圖層與偵測手數</span>
+          <span className="control-section-label">圖層疊加與偵測數量</span>
           <div className="control-row">
             <button
               type="button"
@@ -298,6 +361,48 @@ export const ControlBar: React.FC<ControlBarProps> = ({
               邊界框
             </button>
 
+            <button
+              type="button"
+              className="toggle-chip"
+              aria-pressed={faceRenderOptions.showFaceMesh}
+              onClick={() =>
+                onUpdateFaceRenderOptions({
+                  showFaceMesh: !faceRenderOptions.showFaceMesh,
+                })
+              }
+            >
+              <span className="toggle-chip-dot" aria-hidden="true" />
+              臉部輪廓
+            </button>
+
+            <button
+              type="button"
+              className="toggle-chip"
+              aria-pressed={faceRenderOptions.showFaceBoundingBox}
+              onClick={() =>
+                onUpdateFaceRenderOptions({
+                  showFaceBoundingBox: !faceRenderOptions.showFaceBoundingBox,
+                })
+              }
+            >
+              <span className="toggle-chip-dot" aria-hidden="true" />
+              臉部框線
+            </button>
+
+            <button
+              type="button"
+              className="toggle-chip"
+              aria-pressed={faceRenderOptions.showFaceLabel}
+              onClick={() =>
+                onUpdateFaceRenderOptions({
+                  showFaceLabel: !faceRenderOptions.showFaceLabel,
+                })
+              }
+            >
+              <span className="toggle-chip-dot" aria-hidden="true" />
+              表情標籤
+            </button>
+
             <div
               className="segmented-group"
               role="group"
@@ -318,6 +423,29 @@ export const ControlBar: React.FC<ControlBarProps> = ({
                 onClick={() => onUpdateSettings({ maxHands: 2 })}
               >
                 最大 2 手
+              </button>
+            </div>
+
+            <div
+              className="segmented-group"
+              role="group"
+              aria-label="最大偵測臉數"
+            >
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={settings.maxFaces === 1}
+                onClick={() => onUpdateSettings({ maxFaces: 1 })}
+              >
+                最大 1 臉
+              </button>
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={settings.maxFaces === 2}
+                onClick={() => onUpdateSettings({ maxFaces: 2 })}
+              >
+                最大 2 臉
               </button>
             </div>
           </div>

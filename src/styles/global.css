@@ -485,6 +485,16 @@ button {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
+.stage-hud-badge--face {
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.stage-hud-hand-pill--face {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(167, 139, 250, 0.45);
+  color: #ddd6fe;
+}
+
 .stage-hud-emoji {
   font-size: 28px;
   line-height: 1;
@@ -1046,6 +1056,132 @@ button {
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
+}
+
+.history-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-kind-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+}
+
+.history-kind-pill--hand {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.history-kind-pill--face {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.16);
+  border-color: rgba(139, 92, 246, 0.4);
+}
+
+/* Face Status & Metrics Panel */
+.face-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.face-metric-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: rgba(6, 9, 17, 0.55);
+  border: 1px solid var(--border-subtle);
+}
+
+.face-metric-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.face-metric-label {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.face-metric-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--accent-sky);
+}
+
+.face-metric-track {
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: rgba(15, 23, 42, 0.9);
+  overflow: hidden;
+}
+
+.face-metric-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, #38bdf8, #a78bfa);
+  transition: width 0.12s ease-out;
+}
+
+.expression-chips-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.expression-chips-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.expression-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  transition: all 0.14s ease;
+}
+
+.expression-chip--interactive:hover {
+  background: var(--bg-hover);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: var(--text-primary);
+  transform: translateY(-1px);
+}
+
+.expression-chip--active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.7);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+}
+
+.expression-chip-emoji {
+  font-size: 17px;
+  line-height: 1;
 }
 
 .history-left {
