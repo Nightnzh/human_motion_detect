@@ -30,7 +30,7 @@ export const EXPRESSION_CATALOG: Record<ExpressionId, ExpressionMetadata> = {
     labelZh: '難過',
     labelEn: 'Sad',
     emoji: '😢',
-    descriptionZh: '內眉微揚呈八字狀、嘴角明顯下垂，呈現低落神情。',
+    descriptionZh: '嘴角明顯下垂、雙唇微抿，呈現低落難過神情。',
     accentColor: '#3b82f6',
   },
   wink: {

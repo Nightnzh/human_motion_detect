@@ -129,14 +129,18 @@ export function classifyExpression(
     0.25 * smile -
     0.2 * sneer;
 
-  // 4. Sad: mouth frown + inner brow up, suppressed by smile/jawOpen/dominant angry browDown
+  // 4. Sad: driven by mouth frown & pressed lips; eyebrow raising (browInnerUp/browOuterUp)
+  // suppresses sad so plain eyebrow raises never misclassify as sad.
   const sadRaw =
-    0.5 * frown +
-    0.35 * browInnerUp +
-    0.15 * mouthPress -
-    0.25 * smile -
-    0.25 * jawOpen -
-    0.25 * Math.max(0, browDown - browInnerUp);
+    frown >= 0.25
+      ? 0.82 * frown +
+        0.18 * mouthPress -
+        0.45 * browOuterUp -
+        0.25 * browInnerUp -
+        0.25 * smile -
+        0.25 * jawOpen -
+        0.35 * Math.max(0, browDown - frown * 0.5)
+      : 0.45 * frown - 0.45 * browOuterUp - 0.25 * browInnerUp - 0.25 * smile - 0.25 * jawOpen;
 
   // 5. Wink: strong blink asymmetry (one eye closed, other open; bilateral blink must NOT win)
   const maxBlink = Math.max(blinkL, blinkR);

@@ -80,7 +80,7 @@ const EXPRESSION_SHAPE: Record<ExpressionId, ExpressionShapeParams> = {
   },
   sad: {
     browOuterDy: 0.008,
-    browInnerDy: -0.014,
+    browInnerDy: 0.004,
     leftEyeOpenness: 0.85,
     rightEyeOpenness: 0.85,
     mouthWidthScale: 0.94,
@@ -176,11 +176,12 @@ function buildBaseBlendshapes(expression: ExpressionId, pulse: number): FaceBlen
       };
     case 'sad':
       return {
-        mouthFrownLeft: clamp(0.88 + wiggle, 0, 1),
-        mouthFrownRight: clamp(0.88 + wiggle, 0, 1),
-        browInnerUp: 0.86,
-        mouthPressLeft: 0.68,
-        mouthPressRight: 0.68,
+        mouthFrownLeft: clamp(0.92 + wiggle, 0, 1),
+        mouthFrownRight: clamp(0.92 + wiggle, 0, 1),
+        mouthPressLeft: 0.78,
+        mouthPressRight: 0.78,
+        browDownLeft: 0.18,
+        browDownRight: 0.18,
         eyeSquintLeft: 0.22,
         eyeSquintRight: 0.22,
       };

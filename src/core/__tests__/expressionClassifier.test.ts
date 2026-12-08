@@ -142,4 +142,41 @@ describe('expression disambiguation & edge cases', () => {
     expect(metrics.leftEyeBlink).toBe(1);
     expect(metrics.rightEyeBlink).toBe(0);
   });
+
+  it('does NOT classify eyebrow raising as sad and detects sad without eyebrow raising', () => {
+    const fullBrowRaise = classifyExpression({
+      browInnerUp: 0.95,
+      browOuterUpLeft: 0.9,
+      browOuterUpRight: 0.9,
+    });
+    expect(fullBrowRaise.expression).not.toBe('sad');
+    expect(fullBrowRaise.scores.sad).toBe(0);
+
+    const innerBrowRaiseOnly = classifyExpression({
+      browInnerUp: 0.95,
+    });
+    expect(innerBrowRaiseOnly.expression).not.toBe('sad');
+    expect(innerBrowRaiseOnly.scores.sad).toBe(0);
+
+    const sadWithoutBrowRaise = classifyExpression({
+      mouthFrownLeft: 0.7,
+      mouthFrownRight: 0.7,
+      mouthPressLeft: 0.35,
+      mouthPressRight: 0.35,
+    });
+    expect(sadWithoutBrowRaise.expression).toBe('sad');
+    expect(sadWithoutBrowRaise.metrics.browRaise).toBe(0);
+
+    const angryWithFrown = classifyExpression({
+      browDownLeft: 0.9,
+      browDownRight: 0.9,
+      eyeSquintLeft: 0.8,
+      eyeSquintRight: 0.8,
+      mouthPressLeft: 0.8,
+      mouthPressRight: 0.8,
+      mouthFrownLeft: 0.44,
+      mouthFrownRight: 0.44,
+    });
+    expect(angryWithFrown.expression).toBe('angry');
+  });
 });
